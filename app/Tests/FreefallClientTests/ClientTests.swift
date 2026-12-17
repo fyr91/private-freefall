@@ -959,6 +959,17 @@ import Testing
         #expect(b.expired(at: 20))
     }
 
+    @Test func partialTranscriptStaysUntilReplacedAndFinalFades() {
+        var b = BuddyModel.Bubble(text: "你好", style: .transcript, start: 10)
+        #expect(b.visible(at: 10) == 2)
+        #expect(!b.expired(at: 30))
+        #expect(b.opacity(at: 30) == 1)
+        b.finalTranscript = true
+        #expect(b.opacity(at: 13) == 1)
+        #expect(b.expired(at: 16))
+        #expect(b.opacity(at: 16) == 0)
+    }
+
     @Test func keyboardLayoutResolvesNamedKeysToFixedCodes() {
         #expect(KeyboardLayout.shared.resolve("return") == 36)
         #expect(KeyboardLayout.shared.resolve("escape") == 53)

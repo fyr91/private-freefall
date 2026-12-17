@@ -2,8 +2,10 @@ import asyncio
 import gzip
 import json
 import struct
+from contextlib import asynccontextmanager
 
 import pytest
+from test_server import HEADER, client, send, until
 
 from freefall.audio import volcengine
 from freefall.audio.stt import MissingSTTKey, make_stt, missing_key
@@ -16,7 +18,7 @@ def response(text, final=False):
     return struct.pack(">BBBBiI", 0x11, 0x93 if final else 0x91, 0x11, 0, -2 if final else 1, len(body)) + body
 
 
-def test_volcengine_push_to_talk(monkeypatch):
+def test_volcengine_complete_recording(monkeypatch):
     sent = []
     replies = iter([response(""), response("你"), response("你好。", final=True)])
 
@@ -69,3 +71,57 @@ def test_volcengine_rejects_truncated_responses_and_redacts_errors():
         volcengine._response(response("partial")[:-1])
     with pytest.raises(RuntimeError, match="error 401$"):
         volcengine._response(struct.pack(">BBBBI", 0x11, 0xF0, 0x10, 0, 401) + b"private error details")
+
+
+@pytest.mark.parametrize("cancel", [True, False])
+def test_volcengine_stream_previews_before_release_and_only_runs_the_final(monkeypatch, cancel):
+    async def scenario():
+        frames = []
+        replies = asyncio.Queue()
+        closed = asyncio.Event()
+
+        class Socket:
+            async def send(self, frame):
+                frames.append(frame)
+                if frame[1] == 0x22:
+                    replies.put_nowait(response("search for jev", final=True))
+                else:
+                    replies.put_nowait(response("search"))
+
+            async def recv(self):
+                return await replies.get()
+
+        @asynccontextmanager
+        async def connection(self, endpoint):
+            assert endpoint.endswith("/bigmodel_async")
+            try:
+                yield Socket()
+            finally:
+                closed.set()
+
+        monkeypatch.setattr(volcengine.VolcengineTranscription, "connection", connection)
+        async with client() as (ws, session):
+            session.cfg.stt = "volcengine:asr"
+            await ws.send(HEADER.pack(2, 0, 1) + bytes(1920))
+            await send(ws, "input.audio.end")
+            await until(ws, "error", code="audio")
+            assert not frames and not closed.is_set()
+            for seq in range(2, 7):
+                await ws.send(HEADER.pack(2, 0, seq) + b"\x00\x10" * 960)
+            await until(ws, "live.transcript", role="user", text="search", final=False)
+            assert not session.tasks.list()
+            assert len(frames) == 1
+            assert len(gzip.decompress(frames[0][8:])) == 5120
+            if cancel:
+                await session.stop()
+                await asyncio.wait_for(closed.wait(), 1)
+                assert not session.tasks.list() and len(frames) == 1
+                return
+            await send(ws, "input.audio.end")
+            await until(ws, "live.transcript", role="user", text="search for jev", final=True)
+            await until(ws, "task.updated", title="search for jev")
+            assert closed.is_set() and len(session.tasks.list()) == 1
+            assert [packet[1] for packet in frames] == [0x20, 0x22]
+            assert len(gzip.decompress(frames[-1][8:])) == 1280
+
+    asyncio.run(scenario())

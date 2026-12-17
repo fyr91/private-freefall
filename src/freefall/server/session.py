@@ -21,6 +21,7 @@ from ..audio.local_speech import LocalSpeechError, is_local
 from ..audio.early import EarlyTranscriber, early_enabled
 from ..audio.stt import AudioTooLong, MissingSTTKey, SpeechOff, make_stt, voice_stays_local
 from ..audio.utterance import clean_transcript, heard_speech, is_stop
+from ..audio.volcengine import VolcengineStream
 from ..brain import BrainConfig
 from ..brain.prompt import BACKGROUND_HINT
 from ..commands import PIXELS
@@ -271,8 +272,7 @@ class Session:
         self.fresh_after = None
         self.capture = None
         self.transcription = None
-        # Transcribes push to talk in the pause before the keys are released
-        # (audio/early.py); one per recording, handed to listen() at the end.
+        # A streaming recognizer or an early run in a pause, one per recording.
         # It only transcribes: nothing is planned or run before the release.
         self.early = None
         self.warming = None  # the chosen provider getting ready (warm_provider)
@@ -493,8 +493,7 @@ class Session:
             if self.audio_overflow:
                 return  # past the cap: dropped until input.audio.end, which says so
             if len(self.audio) + len(payload) > 24000 * 2 * MAX_TALK_S:
-                # Not an invalid event: the user just talked long. Nothing of
-                # this recording is transcribed or sent anywhere.
+                # Discard the recording and cancel any in-flight recognition.
                 self.drop_audio()
                 self.audio_overflow = True
                 return
@@ -567,11 +566,13 @@ class Session:
     def feed_early(self, payload):
         if self.early is None:
             try:
-                if not early_enabled(self.cfg):
+                streaming = split_spec(self.cfg.stt)[0] == "volcengine"
+                if not streaming and not early_enabled(self.cfg):
                     return
-                self.early = EarlyTranscriber(make_stt(self.cfg.stt, self.cfg), 24000)
+                stt = make_stt(self.cfg.stt, self.cfg)
+                self.early = VolcengineStream(stt, self.emit) if streaming else EarlyTranscriber(stt, 24000)
             except Exception:
-                return  # a bad setting or STT: transcribe at release as before
+                return  # bad settings are reported by listen() on release
         self.early.feed(payload, self.audio)
 
     async def listen(self, pcm, early=None):
@@ -579,10 +580,10 @@ class Session:
             failure = None
             text = None
             if early is not None:
-                # Started in the pause before release; None when they spoke
-                # again after it, or it failed: then transcribe it all.
+                # A stream returns its final transcript or raises. Only a
+                # speculative run in a pause can request a full retry with None.
                 text = await early.take()
-                if text is not None and self.telemetry:
+                if text is not None and self.telemetry and isinstance(early, EarlyTranscriber):
                     self.telemetry.event("stt_early", wait_ms=round(early.stats.wait_ms, 1))
             if text is None:
                 # Silence is never transcribed (nor sent to a cloud speech service).
@@ -691,7 +692,7 @@ class Session:
                     await self.audio_error(
                         f"Over {MAX_TALK_S} s. Say it in parts.",
                         f"That push to talk ran past {MAX_TALK_S} s, the most Freefall transcribes at a "
-                        "time. Nothing was sent. Say it in shorter parts, or type it.",
+                        "time. Say it in shorter parts, or type it.",
                     )
                     return
                 # Both are ordinary at the talk keys, not protocol errors: a
@@ -709,6 +710,9 @@ class Session:
                 self.request_pointer = _point(d.get("pointer"))
                 early, self.early = self.early, None
                 self.transcription = asyncio.create_task(self.listen(bytes(self.audio), early))
+                if isinstance(early, VolcengineStream):
+                    # stop() can cancel listen before it gets its first turn.
+                    self.transcription.add_done_callback(lambda _: early.cancel())
                 self.audio.clear()
             case "input.text.append":
                 self.request_pointer = _point(d.get("pointer"))

@@ -180,7 +180,7 @@ struct SpeechRecognitionSection: View {
         if state.recognition.usesVolcengine {
             if !state.usesVolcengine { return "The external backend uses its own speech settings." }
             return state.keyIsSaved(BrainLaunch.Voice.volcengineKey)
-                ? "Volcengine transcribes push-to-talk audio. Your selected model receives the transcript."
+                ? "Hold the talk keys to stream audio to Volcengine. The buddy shows partial text as you speak. Release to submit the final transcript to your model."
                 : "Add VOLCENGINE_SPEECH_API_KEY in Settings > Models to use Volcengine speech recognition."
         }
         if state.voiceLocal && state.speechModel.isEmpty {

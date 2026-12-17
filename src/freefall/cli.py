@@ -539,9 +539,10 @@ def voice_check(cfg: Config, probe=None) -> tuple[str, str | None]:
         return f"{cfg.stt}, audio stays on this device: {status}{lang}", issue
     if vendor != LOCAL_VENDOR:
         if vendor == "volcengine":
-            from .audio.volcengine import ENDPOINT
+            from .audio.volcengine import STREAM_ENDPOINT
 
-            where = "sent to " + ENDPOINT
+            where = "streamed to " + STREAM_ENDPOINT
+            lang = " (automatic language detection)"
         else:
             where = "sent to " + (cfg.base_url(vendor) or vendor)
         key = _key_vendor(cfg.stt)

@@ -874,8 +874,12 @@ public final class ClientSession {
                 events.liveState(l)
             }
         case EventType.liveTranscript:
-            if let t = try? env.payload(LiveTranscript.self) {
-                if t.role == "user" { overlay?.model.transcript(t.text) } else { overlay?.model.say(t.text) }
+            if !stopped, let t = try? env.payload(LiveTranscript.self) {
+                if t.role == "user" {
+                    overlay?.model.transcript(t.text, final: live == nil && t.final == true)
+                } else {
+                    overlay?.model.say(t.text)
+                }
                 events.liveTranscript(t)
             }
         case EventType.liveActivity:
@@ -888,6 +892,7 @@ public final class ClientSession {
             if let c = try? env.payload(ClockReport.self) { events.clock(c) }
         case EventType.error:
             if let e = try? env.payload(ErrorEvent.self) {
+                if live == nil { overlay?.model.clearTranscript() }
                 if e.code == "insert" || e.code == "bad_event" { insertPending = false }  // that Insert will not come down
                 // A plain line that fits; the app puts the whole reason in the answer card.
                 overlay?.model.showError(CompanionNotice.error(code: e.code, message: e.message).short)
@@ -1272,6 +1277,7 @@ public final class ClientSession {
 
     /// Cancel pending work, release held input, tell the brain.
     func halt(nack scope: NackScope?) {
+        if live == nil || stopped { overlay?.model.clearTranscript() }
         let interruptPlan = scope == .userInput && config.interruptsOnInput && planning && !takeoverPending
         planning = false
         overlay?.model.cancelPreview()  // nothing previewed runs after a stop

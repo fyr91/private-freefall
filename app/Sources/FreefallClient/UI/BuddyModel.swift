@@ -30,6 +30,7 @@ public final class BuddyModel: ObservableObject {
         public var text: String
         public var style: Style
         public var start: Double
+        public var finalTranscript = false
         /// Characters visible at `time` (type-on 22 ms per char, capped 0.9 s).
         public func visible(at time: Double) -> Int {
             guard style == .say else { return text.count }
@@ -37,17 +38,17 @@ public final class BuddyModel: ObservableObject {
             return min(text.count, max(0, Int((time - start) / per)))
         }
         public func expired(at time: Double) -> Bool {
-            guard style == .say else { return false }
+            time > fadeStart + Theme.Duration.slow
+        }
+        private var fadeStart: Double {
+            if style == .transcript { return finalTranscript ? start + 4 : .infinity }
             let typed = min(0.9, 0.022 * Double(text.count))
             let words = Double(text.split(separator: " ").count)
-            return time > start + typed + 3 + 0.04 * words + Theme.Duration.slow
+            return start + typed + 3 + 0.04 * words
         }
         public func opacity(at time: Double) -> Double {
-            guard style == .say else { return 1 }
-            let typed = min(0.9, 0.022 * Double(text.count))
-            let words = Double(text.split(separator: " ").count)
-            let fadeStart = start + typed + 3 + 0.04 * words
-            return time < fadeStart ? 1 : max(0, 1 - (time - fadeStart) / Theme.Duration.slow)
+            let elapsed = time - fadeStart
+            return elapsed < 0 ? 1 : max(0, 1 - elapsed / Theme.Duration.slow)
         }
     }
 
@@ -156,7 +157,12 @@ public final class BuddyModel: ObservableObject {
     public func showError(_ text: String) { set(state: .error, text: CompanionNotice.fit(text)) }
 
     public func say(_ text: String) { bubble = Bubble(text: text, style: .say, start: Self.now) }
-    public func transcript(_ text: String) { bubble = Bubble(text: text, style: .transcript, start: Self.now) }
+    public func transcript(_ text: String, final: Bool = false) {
+        bubble = Bubble(text: text, style: .transcript, start: Self.now, finalTranscript: final)
+    }
+    public func clearTranscript() {
+        if bubble?.style == .transcript { bubble = nil }
+    }
 
     /// Who answered the confirmation pill; logged with every approval.
     public enum ConfirmSource: String, Sendable {

@@ -300,8 +300,9 @@ public struct SpeechBubble: View {
         HStack(spacing: 1) {
             Text(shown)
                 .font(Theme.Typography.bubble)
+                .truncationMode(bubble.style == .transcript ? .head : .tail)
                 .foregroundStyle(bubble.style == .transcript ? Theme.Palette.ink2 : Theme.Palette.ink)
-            if bubble.style == .transcript {
+            if bubble.style == .transcript && !bubble.finalTranscript {
                 Rectangle().fill(Theme.Palette.canopy).frame(width: 1.5, height: 15)
                     .opacity(time.truncatingRemainder(dividingBy: 1) < 0.5 ? 1 : 0)
             }
