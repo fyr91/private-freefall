@@ -55,6 +55,7 @@ public struct SessionConfig {
     public var speech: SpeechSettings?
     /// The OpenAI key for the optional cloud voice, read only when it is picked.
     public var speechKey: () -> String? = { nil }
+    public var mimoKey: () -> String? = { nil }
     /// Install the listen-only takeover tap. Drive always installs it; only
     /// the app's `--self-test` (a dry run) turns it off, so the test never
     /// asks for Input Monitoring.
@@ -230,14 +231,14 @@ public final class ClientSession {
             return self.capturer?.bound
         }
         simulation.targetBrowser = browser
-        if let s = config.speech { setSpeech(s, key: config.speechKey) }
+        if let s = config.speech { setSpeech(s, key: config.speechKey, mimoKey: config.mimoKey) }
     }
 
     /// Swap the voice (Settings > Voice changed): stops the old one first.
-    public func setSpeech(_ settings: SpeechSettings?, key: () -> String?) {
+    public func setSpeech(_ settings: SpeechSettings?, key: () -> String?, mimoKey: () -> String? = { nil }) {
         speaker?.stop()
-        speaker = settings.flatMap { Speech.make($0, openAIKey: key) }
-        if let cloud = speaker as? OpenAISpeech {
+        speaker = settings.flatMap { Speech.make($0, openAIKey: key, mimoKey: mimoKey) }
+        if let cloud = speaker as? StreamingSpeech {
             cloud.onError = { [weak self] m in DispatchQueue.main.async { self?.events.log(m) } }
         }
     }

@@ -3,11 +3,8 @@ import Foundation
 
 /// Spoken replies: every `say` line is spoken as it arrives.
 ///
-/// The default engine is the on-device voice (AVSpeechSynthesizer): no key,
-/// no network. The optional cloud voice uses the OpenAI key the app already
-/// keeps for the brain, streams PCM and starts playing on the first chunk.
-/// It is off by default and falls back to the on-device voice without a key.
-/// `stop()` silences either engine at once (talk shortcut, Esc).
+/// Cloud voices stream PCM and fall back to the system voice without a key.
+/// The talk shortcut and Esc stop playback and cancel pending requests.
 public protocol SpeechEngine: AnyObject {
     var name: String { get }
     /// Queue one line; lines play in order.
@@ -21,13 +18,14 @@ public struct SpeechSettings: Equatable, Sendable {
     public enum Engine: String, CaseIterable, Sendable {
         case system  // on-device, default
         case openai  // cloud, optional
+        case mimo
     }
 
     /// Spoken replies are opt-in: off unless the user turned them on.
     public var enabled = false
     public var engine: Engine = .system
     /// On-device: an AVSpeechSynthesisVoice identifier (nil = the system
-    /// voice for the user's language). Cloud: an OpenAI voice name.
+    /// voice for the user's language). Cloud: a provider-specific voice name.
     public var voice: String?
     /// 0...1, 0.5 is normal speed.
     public var rate: Double = 0.5
@@ -39,18 +37,24 @@ public struct SpeechSettings: Equatable, Sendable {
         self.rate = rate
     }
 
+    public static let mimoVoices = ["冰糖", "茉莉", "苏打", "白桦", "Mia", "Chloe", "Milo", "Dean"]
     public static let cloudVoices = ["alloy", "ash", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer"]
 }
 
 public enum Speech {
     /// The engine for these settings, or nil when voice is off. The cloud
-    /// voice needs an OpenAI key; without one the on-device voice speaks.
-    public static func make(_ s: SpeechSettings, openAIKey: () -> String?) -> SpeechEngine? {
+    /// voice needs its own key; without one the on-device voice speaks.
+    public static func make(_ s: SpeechSettings, openAIKey: () -> String?,
+                            mimoKey: () -> String? = { nil }) -> SpeechEngine? {
         guard s.enabled else { return nil }
         let local = SystemSpeech(voice: s.engine == .system ? s.voice : nil, rate: s.rate)
         if s.engine == .openai, let key = openAIKey()?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty {
             let voice = s.voice.flatMap { SpeechSettings.cloudVoices.contains($0) ? $0 : nil } ?? "alloy"
             return OpenAISpeech(key: key, voice: voice, rate: s.rate, fallback: local)
+        }
+        if s.engine == .mimo, let key = mimoKey()?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty {
+            let voice = s.voice.flatMap { SpeechSettings.mimoVoices.contains($0) ? $0 : nil } ?? "mimo_default"
+            return MiMoSpeech(key: key, voice: voice, fallback: local)
         }
         return local
     }
@@ -96,7 +100,7 @@ public final class SystemSpeech: SpeechEngine {
     }
 }
 
-// MARK: - Cloud (OpenAI), streamed
+// MARK: - Streamed speech
 
 /// Where streamed PCM16 24 kHz mono audio goes. `VoicePlayer` plays it.
 public protocol PCMSink: AnyObject {
@@ -106,19 +110,49 @@ public protocol PCMSink: AnyObject {
 
 extension VoicePlayer: PCMSink {}
 
-public final class OpenAISpeech: SpeechEngine {
-    public let name = "openai"
+public final class OpenAISpeech: StreamingSpeech {
     public static let endpoint = URL(string: "https://api.openai.com/v1/audio/speech")!
     public static let model = "gpt-4o-mini-tts"
+
+    public init(key: String, voice: String = "alloy", rate: Double = 0.5, sink: PCMSink = VoicePlayer(),
+                fallback: SpeechEngine? = nil, fetch: @escaping Fetch = OpenAISpeech.urlSessionFetch) {
+        // 0.5 -> 1x; 0 -> 0.5x; 1 -> 2x (the API takes 0.25...4).
+        let speed = pow(2, (min(1, max(0, rate)) - 0.5) * 2)
+        super.init(name: "openai", endpoint: Self.endpoint, key: key, sink: sink, fallback: fallback, fetch: fetch) { text in
+            ["model": Self.model, "input": text, "voice": voice, "response_format": "pcm",
+             "speed": (speed * 100).rounded() / 100]
+        }
+    }
+
+    public static func urlSessionFetch(_ request: URLRequest) -> AsyncThrowingStream<Data, Error> {
+        stream(request) { bytes, continuation in
+            var buf = Data()
+            buf.reserveCapacity(chunkBytes)
+            for try await b in bytes {
+                buf.append(b)
+                if buf.count >= chunkBytes {
+                    continuation.yield(buf)
+                    buf = Data()
+                    buf.reserveCapacity(chunkBytes)
+                }
+            }
+            if !buf.isEmpty { continuation.yield(buf) }
+        }
+    }
+}
+
+/// Both cloud providers deliver PCM16 to the same interruptible playback queue.
+public class StreamingSpeech: SpeechEngine {
+    public let name: String
+    private let url: URL
+    private let key: String
+    private let body: (String) -> [String: Any]
     /// 100 ms of PCM16 at 24 kHz: the first chunk played, and each after it.
     static let chunkBytes = 4_800
 
-    /// Bytes of the response body as they arrive; throws on a non-2xx status.
+    /// Decoded PCM chunks as they arrive. Throws on a non-2xx status.
     public typealias Fetch = (URLRequest) -> AsyncThrowingStream<Data, Error>
 
-    let key: String
-    let voice: String
-    let speed: Double
     let sink: PCMSink
     let fetch: Fetch
     let fallback: SpeechEngine?
@@ -130,26 +164,24 @@ public final class OpenAISpeech: SpeechEngine {
     private var worker: Task<Void, Never>?
     private var generation = 0
 
-    public init(key: String, voice: String = "alloy", rate: Double = 0.5, sink: PCMSink = VoicePlayer(),
-                fallback: SpeechEngine? = nil, fetch: @escaping Fetch = OpenAISpeech.urlSessionFetch) {
+    init(name: String, endpoint: URL, key: String, sink: PCMSink, fallback: SpeechEngine?,
+         fetch: @escaping Fetch, body: @escaping (String) -> [String: Any]) {
+        self.name = name
+        self.url = endpoint
         self.key = key
-        self.voice = voice
-        // 0.5 -> 1x; 0 -> 0.5x; 1 -> 2x (the API takes 0.25...4).
-        self.speed = pow(2, (min(1, max(0, rate)) - 0.5) * 2)
         self.sink = sink
         self.fallback = fallback
         self.fetch = fetch
+        self.body = body
     }
 
     public func request(for text: String) -> URLRequest {
-        var r = URLRequest(url: Self.endpoint)
+        var r = URLRequest(url: url)
         r.httpMethod = "POST"
         r.timeoutInterval = 20
         r.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         r.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        let body: [String: Any] = ["model": Self.model, "input": text, "voice": voice, "response_format": "pcm",
-                                   "speed": (speed * 100).rounded() / 100]
-        r.httpBody = try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
+        r.httpBody = try? JSONSerialization.data(withJSONObject: body(text), options: [.sortedKeys])
         return r
     }
 
@@ -191,6 +223,16 @@ public final class OpenAISpeech: SpeechEngine {
         return gen == generation && !Task.isCancelled
     }
 
+    // A single MiMo event can hold many chunks. Serialize scheduling with
+    // stop() so no chunk from an old reply can be queued after the flush.
+    private func play(_ pcm: Data, generation gen: Int) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard gen == generation, !Task.isCancelled else { return false }
+        sink.play(pcm)
+        return true
+    }
+
     /// One line at a time; each line's audio is scheduled while it streams,
     /// so the player starts on the first chunk and lines stay in order.
     func drain(_ gen: Int) async {
@@ -202,14 +244,14 @@ public final class OpenAISpeech: SpeechEngine {
                     guard current(gen) else { return }
                     pending.append(bytes)
                     while pending.count >= Self.chunkBytes {
-                        sink.play(pending.prefix(Self.chunkBytes))
+                        guard play(pending.prefix(Self.chunkBytes), generation: gen) else { return }
                         pending.removeFirst(Self.chunkBytes)
                         played = true
                     }
                 }
                 guard current(gen) else { return }
                 let even = pending.count - pending.count % 2
-                if even > 0 { sink.play(pending.prefix(even)); played = true }
+                if even > 0, !play(pending.prefix(even), generation: gen) { return }
             } catch {
                 guard current(gen) else { return }
                 onError?("cloud voice failed: \(Self.describe(error)); using the on-device voice")
@@ -225,8 +267,8 @@ public final class OpenAISpeech: SpeechEngine {
         return (error as? URLError).map { "network error \($0.code.rawValue)" } ?? "error"
     }
 
-    /// URLSession streaming: yields the body in pieces as they arrive.
-    public static func urlSessionFetch(_ request: URLRequest) -> AsyncThrowingStream<Data, Error> {
+    static func stream(_ request: URLRequest, decode: @escaping (URLSession.AsyncBytes,
+                       AsyncThrowingStream<Data, Error>.Continuation) async throws -> Void) -> AsyncThrowingStream<Data, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
@@ -234,17 +276,7 @@ public final class OpenAISpeech: SpeechEngine {
                     if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
                         throw FetchError.status(http.statusCode)
                     }
-                    var buf = Data()
-                    buf.reserveCapacity(chunkBytes)
-                    for try await b in bytes {
-                        buf.append(b)
-                        if buf.count >= chunkBytes {
-                            continuation.yield(buf)
-                            buf = Data()
-                            buf.reserveCapacity(chunkBytes)
-                        }
-                    }
-                    if !buf.isEmpty { continuation.yield(buf) }
+                    try await decode(bytes, continuation)
                     continuation.finish()
                 } catch {
                     continuation.finish(throwing: error)

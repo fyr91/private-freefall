@@ -253,12 +253,14 @@ final class AppState: ObservableObject {
     /// The running session keeps its engine; swap it for the new settings.
     func speechChanged() {
         session?.speakLive = liveVoice
-        session?.setSpeech(speechSettings, key: { KeychainStore.read(account: "OPENAI_API_KEY") })
+        session?.setSpeech(quietSessions ? nil : speechSettings,
+                           key: { KeychainStore.read(account: "OPENAI_API_KEY") },
+                           mimoKey: { KeychainStore.read(account: MiMoSpeech.keyAccount) })
     }
 
     /// "Play a test reply" (onboarding and Settings > Voice): one fixed line in
     /// the picked voice. No microphone, no brain. The cloud voice sends only
-    /// this line to OpenAI, and only with its key saved; otherwise it plays on this Mac.
+    /// this line to the selected provider when its key is saved.
     static let testReplyText = "Hi, I'm Freefall. Hold the talk keys and tell me what to do."
     var testVoice: SpeechEngine?
 
@@ -266,7 +268,8 @@ final class AppState: ObservableObject {
         testVoice?.stop()
         var s = speechSettings
         s.enabled = true
-        testVoice = Speech.make(s, openAIKey: { KeychainStore.read(account: "OPENAI_API_KEY") })
+        testVoice = Speech.make(s, openAIKey: { KeychainStore.read(account: "OPENAI_API_KEY") },
+                                mimoKey: { KeychainStore.read(account: MiMoSpeech.keyAccount) })
         testVoice?.speak(text)
     }
 
@@ -762,6 +765,7 @@ final class AppState: ObservableObject {
         cfg.speech = speechSettings
         // Read only when the cloud voice is picked; it stays in this process.
         cfg.speechKey = { KeychainStore.read(account: "OPENAI_API_KEY") }
+        cfg.mimoKey = { KeychainStore.read(account: MiMoSpeech.keyAccount) }
         if quietSessions {
             cfg.captureEnabled = false
             cfg.blankFrames = true
@@ -770,6 +774,7 @@ final class AppState: ObservableObject {
             cfg.speakLive = false
             cfg.speech = nil  // silent: no spoken `say`, no Keychain read for a cloud voice
             cfg.speechKey = { nil }
+            cfg.mimoKey = { nil }
         }
         let s = ClientSession(config: cfg, overlay: overlay)
         wire(s)

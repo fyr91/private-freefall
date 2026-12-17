@@ -223,6 +223,42 @@ final class FakeSink: PCMSink {
 
     // MARK: Cloud voice, streamed
 
+    @Test func mimoUsesOnlyItsOwnKeyAndVoice() throws {
+        var settings = SpeechSettings(enabled: true, engine: .mimo, voice: "茉莉")
+        #expect(Speech.make(settings, openAIKey: { "other" }) is SystemSpeech)
+        let speech = try #require(Speech.make(settings, openAIKey: {
+            Issue.record("MiMo must not read the OpenAI key")
+            return nil
+        }, mimoKey: { "mimo-test" }) as? MiMoSpeech)
+        let request = speech.request(for: "你好")
+        #expect(request.url?.absoluteString == "https://api.xiaomimimo.com/v1/chat/completions")
+        #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer mimo-test")
+        let body = try JSONSerialization.jsonObject(with: try #require(request.httpBody)) as? [String: Any]
+        #expect(body?["model"] as? String == "mimo-v2.5-tts")
+        #expect(body?["stream"] as? Bool == true)
+        #expect(body?["messages"] as? [[String: String]] == [["role": "assistant", "content": "你好"]])
+        #expect(body?["audio"] as? [String: String] == ["format": "pcm16", "voice": "茉莉"])
+        settings.enabled = false
+        #expect(Speech.make(settings, openAIKey: { nil }, mimoKey: {
+            Issue.record("Disabled speech must not access the Keychain")
+            return nil
+        }) == nil)
+    }
+
+    @Test func mimoDecodesStreamingAudioAndRejectsBrokenReplies() throws {
+        var decoder = MiMoSpeech.Decoder()
+        #expect(try decoder.consume(": keep-alive") == nil)
+        #expect(try decoder.consume(#"data: {"choices":[{"delta":{"audio":{"data":"AQACAA=="}}}]}"#) == Data([1, 0, 2, 0]))
+        #expect(try decoder.consume(#"data: {"choices":[{"finish_reason":"stop"}]}"#) == nil)
+        #expect(try decoder.consume("data: [DONE]") == nil)
+        #expect(decoder.done)
+        for line in ["data: [DONE]", #"data: {"error":{}}"#, #"data: {"choices":[{"finish_reason":"length"}]}"#,
+                     #"data: {"choices":[{"delta":{"audio":{"data":"AA=="}}}]}"#] {
+            var broken = MiMoSpeech.Decoder()
+            #expect(throws: MiMoSpeech.StreamError.self) { try broken.consume(line) }
+        }
+    }
+
     /// A fetch that yields `chunks` one by one, waiting `gap` between them.
     static func slowFetch(_ chunks: [Data], gap: UInt64 = 40_000_000, requests: Box<[URLRequest]>) -> OpenAISpeech.Fetch {
         { req in

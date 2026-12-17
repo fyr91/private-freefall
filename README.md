@@ -110,7 +110,7 @@ flowchart LR
 </p>
 
 - **Native macOS app.** A menu-bar app with push to talk (hold the talk shortcut, ⌃Space by default), an on-screen companion that shows where it is about to act, and four input modes: Dry-run, Background (works inside another app while your pointer stays put), Drive, and Guide (explains, points and draws, never acts). See [The macOS app](#the-macos-app).
-- **Spoken replies, off by default.** Answers are written on screen. Turn on Speak replies (Settings > Voice) and every reply is spoken as it arrives, on your Mac with no key and no network. An OpenAI voice is optional. The talk shortcut (⌃Space by default) or Esc stops it at once.
+- **Spoken replies, off by default.** Turn on Speak replies in Settings > Voice for on-device speech. You can also choose OpenAI or Xiaomi MiMo. For MiMo, save `MIMO_API_KEY` in Settings > Models, then select Xiaomi MiMo and a voice. The app streams `mimo-v2.5-tts` audio and uses the system voice if the key is missing. The talk shortcut (⌃Space by default) or Esc stops playback.
 - **Any model.** One `vendor:model` string picks the planner: OpenAI, Anthropic, Gemini, OpenRouter, Ollama, LM Studio, vLLM or any OpenAI-compatible server. Or your ChatGPT plan, with no API key, through the Codex CLI you already signed in with. No vendor SDKs; every adapter is a thin HTTP client.
 - **Continuous screen.** ScreenCaptureKit capture that only sends changed frames, downscaled and timestamped. Retina and multi-display aware. Hide any app from capture with `--exclude-app <bundle id>`.
 - **Voice in.** Live microphone or a WAV file. Partial transcripts are checked while you speak, and the agent starts as soon as the request is complete.
@@ -453,10 +453,11 @@ While Freefall runs, it streams your screen to the model you pick, like other sc
 |---|---|---|
 | Your model (OpenRouter, OpenAI, Anthropic, Google, DeepSeek) | Newest frame, task, accessibility text, your notes for the app in use | Once per planning turn |
 | Live model (Google by default, or OpenAI) | Voice and screen | While Live is on: about 1 frame a second while you talk |
+| Xiaomi MiMo or OpenAI, when selected for spoken replies with a saved key | Reply text or the voice test sentence | Once per spoken line outside Live mode |
 | DeepSeek, if it is your model, no OpenAI key is saved and no speech model on this Mac is selected | Push-to-talk audio | Per push to talk |
 | OpenAI, if its key is saved | Push-to-talk audio, unless a speech model on this Mac is selected; the action and frame for the safety check | Per push to talk; per click or typed text |
 
-A local model keeps it all on your Mac. Settings > Privacy switches between the whole screen and Private mode.
+Choose on-device speech for spoken replies to keep their text on your Mac. Settings > Privacy switches between the whole screen and Private mode.
 
 ## Safety
 

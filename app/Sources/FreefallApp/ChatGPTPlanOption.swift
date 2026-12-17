@@ -53,6 +53,10 @@ extension AppState {
     /// key's provider, so Demo never silently stays on; then the brain restarts.
     func keySaved(account: String) {
         AppState.keyPresence.clear()
+        if account == MiMoSpeech.keyAccount {
+            if voiceEngine == .mimo { speechChanged() }
+            return
+        }
         if let name = ModelChoice.providerAfterSavingKey(current: provider, account: account) {
             provider = name
             model = BrainLaunch.provider(named: name).defaultModel

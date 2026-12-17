@@ -210,7 +210,7 @@ struct SettingsView: View {
             brainSection
             Section(header: FormHeader("API keys")) {
                 Picker("Key", selection: $keyAccount) {
-                    ForEach(BrainLaunch.keyAccounts, id: \.self) { Text($0).font(T.mono) }
+                    ForEach(BrainLaunch.keyAccounts + [MiMoSpeech.keyAccount], id: \.self) { Text($0).font(T.mono) }
                 }
                 .onChange(of: keyAccount) { _, _ in
                     keyDraft = KeychainDraft()
@@ -230,7 +230,7 @@ struct SettingsView: View {
                     }
                 }
                 if keyDraft.saveFailed { Text("Could not save to Keychain. Try again.").foregroundStyle(.red) }
-                Text("Keys stay in your login Keychain. Freefall hands the selected model's key (and the OpenAI key, for voice) only to the brain it starts on this Mac, as that process's environment: never over the network, never to files or logs. Saving a key or changing the model restarts that brain. A brain you start yourself, or a remote one, uses its own environment.")
+                Text("Keys stay in your login Keychain. Freefall hands the selected model's key (and the OpenAI key, for voice) only to the brain it starts on this Mac, as that process's environment: never over the network, never to files or logs. The MiMo key is used only by the app for spoken replies. Saving a model key or changing the model restarts the brain. A brain you start yourself, or a remote one, uses its own environment.")
                     .font(T.callout).foregroundStyle(P.ink2)
             }
         }
@@ -387,6 +387,7 @@ struct SettingsView: View {
                 Picker("Voice engine", selection: $state.voiceEngine) {
                     Text("On this Mac").tag(SpeechSettings.Engine.system)
                     Text("OpenAI (cloud)").tag(SpeechSettings.Engine.openai)
+                    Text("Xiaomi MiMo (cloud)").tag(SpeechSettings.Engine.mimo)
                 }
                 .disabled(!state.voiceOn)
                 .onChange(of: state.voiceEngine) { _, _ in state.voiceName = "" }
@@ -394,34 +395,49 @@ struct SettingsView: View {
                     Text("Default").tag("")
                     if state.voiceEngine == .system {
                         ForEach(SystemSpeech.voices, id: \.id) { v in Text(v.name).tag(v.id) }
+                    } else if state.voiceEngine == .mimo {
+                        ForEach(SpeechSettings.mimoVoices, id: \.self) { Text($0).tag($0) }
                     } else {
                         ForEach(SpeechSettings.cloudVoices, id: \.self) { Text($0.capitalized).tag($0) }
                     }
                 }
                 .disabled(!state.voiceOn)
-                HStack {
-                    Text("Rate").accessibilityHidden(true)
-                    Spacer()
-                    Text("Slow").font(T.caption).foregroundStyle(P.ink3)
-                    Slider(value: $state.voiceRate, in: 0...1).frame(width: 150)
-                        .accessibilityLabel("Speech rate")
-                    Text("Fast").font(T.caption).foregroundStyle(P.ink3)
+                if state.voiceEngine != .mimo {
+                    HStack {
+                        Text("Rate").accessibilityHidden(true)
+                        Spacer()
+                        Text("Slow").font(T.caption).foregroundStyle(P.ink3)
+                        Slider(value: $state.voiceRate, in: 0...1).frame(width: 150)
+                            .accessibilityLabel("Speech rate")
+                        Text("Fast").font(T.caption).foregroundStyle(P.ink3)
+                    }
+                    .disabled(!state.voiceOn)
                 }
-                .disabled(!state.voiceOn)
                 LabeledContent("Test") {
                     Button("Play a test reply") { state.playTestReply() }
                         .accessibilityHint("Speaks one sample line in the chosen voice. No microphone needed.")
                 }
                 .disabled(!state.voiceOn)
-                Text(state.voiceEngine == .system
-                     ? "Spoken on this Mac: no key, nothing leaves your computer. The talk keys or Esc stop it at once."
-                     : (KeychainStore.has(account: "OPENAI_API_KEY")
-                        ? "Each reply's text goes to OpenAI with your OpenAI key and plays as it streams. The talk keys or Esc stop it at once."
-                        : "Needs an OpenAI key (Settings > Models). Until then replies are spoken on this Mac."))
+                Text(replyVoiceNote)
                     .font(T.callout).foregroundStyle(P.ink2)
             }
         }
         .onAppear { microphoneList = state.microphones.inputDevices() }
+    }
+
+    private var replyVoiceNote: String {
+        switch state.voiceEngine {
+        case .system:
+            return "Spoken on this Mac: no key, nothing leaves your computer. The talk keys or Esc stop it at once."
+        case .mimo:
+            return KeychainStore.has(account: MiMoSpeech.keyAccount)
+                ? "Each reply’s text goes to Xiaomi MiMo for streaming speech. The talk keys or Esc stop playback."
+                : "Add MIMO_API_KEY in Settings > Models. Until then replies are spoken on this Mac."
+        case .openai:
+            return KeychainStore.has(account: "OPENAI_API_KEY")
+                ? "Each reply's text goes to OpenAI with your OpenAI key and plays as it streams. The talk keys or Esc stop it at once."
+                : "Needs an OpenAI key (Settings > Models). Until then replies are spoken on this Mac."
+        }
     }
 
     @ViewState var launchAtLogin = false
