@@ -273,6 +273,7 @@ KEY_ENV_FOR = {
     "gemini": "GEMINI_API_KEY",
     "openrouter": "OPENROUTER_API_KEY",
     "deepseek": "DEEPSEEK_API_KEY",
+    "volcengine": "VOLCENGINE_SPEECH_API_KEY",
     "vercel": "AI_GATEWAY_API_KEY",
 }
 
@@ -537,7 +538,12 @@ def voice_check(cfg: Config, probe=None) -> tuple[str, str | None]:
         status = "ready" if issue is None else "not ready"
         return f"{cfg.stt}, audio stays on this device: {status}{lang}", issue
     if vendor != LOCAL_VENDOR:
-        where = "sent to " + (cfg.base_url(vendor) or vendor)
+        if vendor == "volcengine":
+            from .audio.volcengine import ENDPOINT
+
+            where = "sent to " + ENDPOINT
+        else:
+            where = "sent to " + (cfg.base_url(vendor) or vendor)
         key = _key_vendor(cfg.stt)
         missing = key is not None and cfg.api_key(key) is None
         line = f"{cfg.stt}, audio is {where}{lang}" + (" (key missing)" if missing else "")
@@ -639,6 +645,7 @@ def cmd_doctor(args) -> int:
         "gemini",
         "openrouter",
         "deepseek",
+        "volcengine",
         "vercel",
         "openai-compatible",
         "typesafe",
@@ -1295,7 +1302,7 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--voice-file", help="use a 16-bit WAV file as the microphone")
     r.add_argument(
         "--stt",
-        help="speech-to-text spec, e.g. openai:gpt-4o-mini-transcribe, deepseek:asr, or parakeet:v3 or "
+        help="speech-to-text spec, e.g. openai:gpt-4o-mini-transcribe, deepseek:asr, volcengine:asr, or parakeet:v3 or "
         "whisper-local to keep the audio on this Mac (setup: the README section Voice that stays on your Mac)",
     )
     r.add_argument("--stt-language", metavar="CODE", help=STT_LANGUAGE_HELP)
@@ -1510,6 +1517,7 @@ def serve_notes(cfg: Config) -> list[str]:
         cfg.decider = "local"
     if (
         not _vendor_has_key(cfg, cfg.stt)
+        and split_spec(cfg.stt)[0] != "volcengine"
         and _key_vendor(cfg.provider) == "deepseek"
         and _vendor_has_key(cfg, cfg.provider)
     ):

@@ -29,6 +29,7 @@ DEFAULT_KEY_ENVS: dict[str, list[str]] = {
     "gemini": ["GEMINI_API_KEY", "GOOGLE_API_KEY"],
     "openrouter": ["OPENROUTER_API_KEY"],
     "deepseek": ["DEEPSEEK_API_KEY"],
+    "volcengine": ["VOLCENGINE_SPEECH_API_KEY"],
     "vercel": ["AI_GATEWAY_API_KEY"],
     "openai-compatible": ["OPENAI_COMPATIBLE_API_KEY"],
     "deepgram": ["DEEPGRAM_API_KEY"],

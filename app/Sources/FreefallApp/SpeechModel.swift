@@ -121,7 +121,10 @@ struct SpeechRecognitionSection: View {
     var body: some View {
         Section(header: FormHeader("Speech recognition")) {
             Picker("Understand speech with", selection: $state.speechModel) {
-                Text("Cloud").tag("")
+                Text(state.voiceLocal ? "Local Whisper server" : "Cloud (automatic)").tag("")
+                if !state.voiceLocal {
+                    Text("Volcengine · 豆包 ASR 2.0").tag(BrainLaunch.Voice.volcengine)
+                }
                 ForEach(LocalSpeechModel.all.filter { models.state($0.id) == .ready || $0.id == state.speechModel }) {
                     Text($0.name + " (on this Mac)").tag($0.id)
                 }
@@ -174,7 +177,16 @@ struct SpeechRecognitionSection: View {
     }
 
     var note: String {
-        state.speechModel.isEmpty
+        if state.recognition.usesVolcengine {
+            if !state.usesVolcengine { return "The external backend uses its own speech settings." }
+            return state.keyIsSaved(BrainLaunch.Voice.volcengineKey)
+                ? "Volcengine transcribes push-to-talk audio. Your selected model receives the transcript."
+                : "Add VOLCENGINE_SPEECH_API_KEY in Settings > Models to use Volcengine speech recognition."
+        }
+        if state.voiceLocal && state.speechModel.isEmpty {
+            return "Using the local Whisper server. Turn off Voice stays on this Mac to use cloud recognition."
+        }
+        return state.speechModel.isEmpty
             ? "Your voice goes to a cloud service. Download a model below (from Hugging Face) to transcribe on this Mac instead, with no key."
             : "Used for the talk keys. Your voice stays on this Mac; the text of what you say still goes to your model. Live mode stays off while a model here is in use, because it streams your voice to its model."
     }

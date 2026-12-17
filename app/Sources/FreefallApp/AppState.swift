@@ -204,7 +204,9 @@ final class AppState: ObservableObject {
     /// disclosure names it, and accepting turns Live on.
     @Published var wantsLive = false
     /// Who receives data right now (with the Live model while Live is on or asked for).
-    var shownRecipients: [String] { recipients(includeLive: live || wantsLive) }
+    var shownRecipients: [String] {
+        recipients(includeLive: live || wantsLive) + (usesVolcengine ? ["Volcengine"] : [])
+    }
     /// Accepted, and the acceptance covers everyone who would receive data now.
     /// No frame is sent before this (connect() waits for it).
     var disclosureAccepted: Bool { consent.covers(shownRecipients) }
@@ -320,12 +322,12 @@ final class AppState: ObservableObject {
     @Published var listening = false
     @Published var live = false
     @Published var liveDetail: String?
-    /// The model that transcribes on this Mac (LocalSpeechModel id); "" = in the cloud.
+    /// The selected recognition backend. An empty value uses the default.
     @Published var speechModel: String {
         didSet {
             guard speechModel != oldValue else { return }
             defaults.set(speechModel, forKey: "speechModel")
-            if !speechModel.isEmpty && live { endLive(notify: true) }
+            if voiceKeptLocal && live { endLive(notify: true) }
             brainSettingsChanged()
         }
     }
@@ -424,7 +426,9 @@ final class AppState: ObservableObject {
         captureMode = CaptureMode(rawValue: d.string(forKey: "captureMode") ?? "") ?? .defaultMode
         privateApp = d.string(forKey: "privateApp") ?? ""
         consent = Disclosure.Consent()
-        speechModel = LocalSpeechModel.named(d.string(forKey: "speechModel"))?.id ?? ""
+        let savedSpeech = d.string(forKey: "speechModel")
+        speechModel = savedSpeech == BrainLaunch.Voice.volcengine
+            ? BrainLaunch.Voice.volcengine : LocalSpeechModel.named(savedSpeech)?.id ?? ""
         liveProvider = LiveProviders.forApp(d.string(forKey: "liveProvider"))
         autoStartBrain = d.object(forKey: "autoStartBrain") as? Bool ?? true
         updateDaily = d.bool(forKey: "updateDailyCheck")  // off unless turned on
@@ -467,8 +471,10 @@ final class AppState: ObservableObject {
     /// Voice flags for the brain we start (a brain someone else runs keeps its own).
     /// The voice is set to stay on this Mac: the Whisper server or a speech
     /// model downloaded in Settings > Voice. Live, which streams the mic, stays off.
-    var voiceKeptLocal: Bool { voiceLocal || !speechModel.isEmpty }
-    var brainArguments: [String] { BrainLaunch.Voice(local: voiceLocal, language: voiceLanguage, model: speechModel).serveArguments }
+    var voiceKeptLocal: Bool { voiceLocal || LocalSpeechModel.named(speechModel) != nil }
+    var recognition: BrainLaunch.Voice { BrainLaunch.Voice(local: voiceLocal, language: voiceLanguage, model: speechModel) }
+    var brainArguments: [String] { recognition.serveArguments }
+    var usesVolcengine: Bool { autoStartBrain && BrainLaunch.localEndpoint(brainURL) != nil && recognition.usesVolcengine }
 
     /// What the connected brain says about its speech-to-text
     /// (`session.created.voice_local`); nil before it says so or for an older brain.
@@ -484,7 +490,11 @@ final class AppState: ObservableObject {
     func setVoiceLocal(_ on: Bool) {
         voiceLocal = on
         if on && live { endLive(notify: true) }
-        brainSettingsChanged()
+        if on && speechModel == BrainLaunch.Voice.volcengine {
+            speechModel = ""
+        } else {
+            brainSettingsChanged()
+        }
     }
 
     // MARK: - What leaves the Mac
@@ -516,7 +526,14 @@ final class AppState: ObservableObject {
     }
 
     var disclosureText: String {
-        Disclosure.firstRun(recipients: shownRecipients, voiceLocal: voiceStaysLocal, memoryOn: companion.memoryEnabled)
+        if usesVolcengine {
+            let targets = recipients(includeLive: live || wantsLive)
+            let screen = targets.isEmpty ? "Screen and app text stay on this Mac."
+                : "Freefall sends your screen, app text and requests to \(Disclosure.list(targets))."
+            let memory = companion.memoryEnabled ? " " + (targets.isEmpty ? Disclosure.memoryLocal : Disclosure.memorySent) : ""
+            return screen + " Volcengine receives push-to-talk audio for transcription." + memory
+        }
+        return Disclosure.firstRun(recipients: shownRecipients, voiceLocal: voiceStaysLocal, memoryOn: companion.memoryEnabled)
     }
 
     /// The app Private mode shares, nil when none is picked.
@@ -528,7 +545,13 @@ final class AppState: ObservableObject {
 
     /// The streaming indicator line, while connected.
     var sendingText: String {
-        Disclosure.indicator(capture: captureMode, targetApp: sharedApp, recipients: recipients(includeLive: live),
+        if usesVolcengine && !live {
+            let targets = recipients(includeLive: false)
+            let source = captureMode == .screen ? "Screen and app text" : (sharedApp ?? "Selected app")
+            let destination = targets.isEmpty ? "on this Mac" : "→ " + Disclosure.list(targets)
+            return "\(source) \(destination) · Push-to-talk audio → Volcengine"
+        }
+        return Disclosure.indicator(capture: captureMode, targetApp: sharedApp, recipients: recipients(includeLive: live),
                              active: menuBarActivity.isActive, voiceLocal: voiceStaysLocal)
     }
 
@@ -580,7 +603,8 @@ final class AppState: ObservableObject {
     /// of that process only: the selected provider's, the Live model's, and
     /// OpenAI's (speech-to-text, safety checker). Read only for our own brain.
     var keyAccountsForBrain: [String] {
-        BrainLaunch.brainKeyAccounts(provider: provider, liveProvider: LiveProviders.forApp(liveProvider))
+        let accounts = BrainLaunch.brainKeyAccounts(provider: provider, liveProvider: LiveProviders.forApp(liveProvider))
+        return usesVolcengine ? accounts + [BrainLaunch.Voice.volcengineKey] : accounts
     }
 
     /// What to say when the app uses a brain it did not start.

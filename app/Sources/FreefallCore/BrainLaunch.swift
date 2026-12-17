@@ -272,14 +272,17 @@ public enum BrainLaunch {
     public struct Voice: Equatable, Sendable {
         public var local: Bool
         public var language: String
-        /// A speech model the brain runs on this Mac (LocalSpeechModel id),
-        /// "" = none. When set it is the speech-to-text, whatever `local` says.
+        /// A local model id, Volcengine ASR, or "" for the default backend.
         public var model: String
         public init(local: Bool = false, language: String = "", model: String = "") {
             self.local = local
             self.language = language
             self.model = model
         }
+
+        public static let volcengine = "volcengine:asr"
+        public static let volcengineKey = "VOLCENGINE_SPEECH_API_KEY"
+        public var usesVolcengine: Bool { !local && model == Self.volcengine }
 
         public static let localSTT = "whisper-local"
         public static let localURL = "http://127.0.0.1:8178/v1"
@@ -299,6 +302,8 @@ public enum BrainLaunch {
                 out += ["--stt", m.id]  // a speech model the brain runs itself
             } else if local {
                 out += ["--stt", Self.localSTT]
+            } else if usesVolcengine {
+                out += ["--stt", Self.volcengine]
             }
             if Self.languages.contains(where: { $0.code == language && !$0.code.isEmpty }) {
                 out += ["--stt-language", language]

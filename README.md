@@ -114,6 +114,7 @@ flowchart LR
 - **Any model.** One `vendor:model` string picks the planner: OpenAI, Anthropic, Gemini, OpenRouter, Ollama, LM Studio, vLLM or any OpenAI-compatible server. Or your ChatGPT plan, with no API key, through the Codex CLI you already signed in with. No vendor SDKs; every adapter is a thin HTTP client.
 - **Continuous screen.** ScreenCaptureKit capture that only sends changed frames, downscaled and timestamped. Retina and multi-display aware. Hide any app from capture with `--exclude-app <bundle id>`.
 - **Voice in.** Live microphone or a WAV file. Partial transcripts are checked while you speak, and the agent starts as soon as the request is complete.
+- **Volcengine Doubao ASR 2.0.** Save `VOLCENGINE_SPEECH_API_KEY` under Settings > Models, then choose Volcengine in Settings > Voice > Speech recognition. Turn off the local Whisper server option to see cloud choices. Push-to-talk audio goes to Volcengine for transcription. Live uses its own model. For the CLI, set the key in the process environment and pass `--stt volcengine:asr`. This uses the duration-based resource `volc.seedasr.sauc.duration`.
 - **Voice that stays on your Mac.** `--stt whisper-local` (Settings > Voice > "Voice stays on this Mac") turns speech into text on a local Whisper server on 127.0.0.1; other hosts, redirects and proxies are refused. See [Voice that stays on your Mac](#voice-that-stays-on-your-mac).
 - **Speak your language.** `--stt-language es` (or fr, de, pt-BR, ar, hi, zh, ja, ko, ru ...) goes to speech-to-text and tells the planner how to read you; commands stay English.
 - **Instant commands, no model.** "Scroll down", "next tab", "zoom in", "press cmd+t", "click", "type hello", "open Safari", and "again" or "a little more" after a scroll run in about a millisecond with no model call and no key, through the same safety gate and mode as everything else. Anything else goes to the model. See [Command grammar](#command-grammar).
@@ -454,7 +455,8 @@ While Freefall runs, it streams your screen to the model you pick, like other sc
 | Your model (OpenRouter, OpenAI, Anthropic, Google, DeepSeek) | Newest frame, task, accessibility text, your notes for the app in use | Once per planning turn |
 | Live model (Google by default, or OpenAI) | Voice and screen | While Live is on: about 1 frame a second while you talk |
 | Xiaomi MiMo or OpenAI, when selected for spoken replies with a saved key | Reply text or the voice test sentence | Once per spoken line outside Live mode |
-| DeepSeek, if it is your model, no OpenAI key is saved and no speech model on this Mac is selected | Push-to-talk audio | Per push to talk |
+| Volcengine, when selected for speech recognition | Push-to-talk audio | Per push to talk |
+| DeepSeek, when it is your model, automatic cloud recognition is selected and no OpenAI key is saved | Push-to-talk audio | Per push to talk |
 | OpenAI, if its key is saved | Push-to-talk audio, unless a speech model on this Mac is selected; the action and frame for the safety check | Per push to talk; per click or typed text |
 
 Choose on-device speech for spoken replies to keep their text on your Mac. Settings > Privacy switches between the whole screen and Private mode.

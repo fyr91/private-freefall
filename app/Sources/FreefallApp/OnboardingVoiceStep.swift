@@ -87,7 +87,8 @@ extension OnboardingView {
     }
 
     var speechNote: String {
-        state.speechModel.isEmpty
+        if state.recognition.usesVolcengine { return "Volcengine transcribes push-to-talk audio. Change this in Settings > Voice." }
+        return state.speechModel.isEmpty
             ? "Nothing downloads until you pick a model. You can continue without one and pick it later in Settings > Voice."
             : "Your voice stays on this Mac. The text of what you say still goes to your model."
     }
@@ -153,13 +154,13 @@ extension OnboardingView {
     }
 
     var cloudRow: some View {
-        let on = state.speechModel.isEmpty
+        let on = !state.voiceKeptLocal
         return HStack(spacing: 12) {
             Image(systemName: on ? "checkmark.circle.fill" : "cloud")
                 .font(.system(size: 15, weight: .semibold)).foregroundStyle(on ? OB.accentText : OB.ink2)
                 .frame(width: 22).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text("Cloud").font(.system(.body, weight: .semibold)).foregroundStyle(OB.ink)
+                Text(state.recognition.usesVolcengine ? "Volcengine ASR" : "Cloud").font(.system(.body, weight: .semibold)).foregroundStyle(OB.ink)
                 Text("No download. Your voice goes with your request, to the companies you agreed to.")
                     .font(.callout).foregroundStyle(OB.ink2).fixedSize(horizontal: false, vertical: true)
             }
@@ -168,7 +169,10 @@ extension OnboardingView {
             if on {
                 OBStatusTag(on: true, onText: "In use").obLabel("Cloud speech to text: in use")
             } else {
-                Button("Use") { state.speechModel = "" }
+                Button("Use") {
+                    state.voiceLocal = false
+                    if state.speechModel.isEmpty { state.brainSettingsChanged() } else { state.speechModel = "" }
+                }
                     .buttonStyle(OBSecondaryButton())
                     .obControl("Use cloud speech to text", hint: "Sends your voice with your request instead of keeping it on this Mac")
             }

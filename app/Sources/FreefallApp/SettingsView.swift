@@ -203,16 +203,26 @@ struct SettingsView: View {
     }
 
     @ViewState var keyDraft = KeychainDraft()
-    @ViewState var keyAccount = "OPENAI_API_KEY"
+    @ViewState var selectedKeyAccount: String?
+
+    var keyAccount: String {
+        selectedKeyAccount ?? BrainLaunch.provider(named: state.provider).keyAccount ?? "OPENAI_API_KEY"
+    }
 
     var models: some View {
         Form {
             brainSection
             Section(header: FormHeader("API keys")) {
-                Picker("Key", selection: $keyAccount) {
-                    ForEach(BrainLaunch.keyAccounts + [MiMoSpeech.keyAccount], id: \.self) { Text($0).font(T.mono) }
+                Picker("Key", selection: Binding(get: { keyAccount }, set: { account in
+                    if account != keyAccount {
+                        keyDraft = KeychainDraft()
+                        selectedKeyAccount = account
+                    }
+                })) {
+                    ForEach(BrainLaunch.keyAccounts + [MiMoSpeech.keyAccount, BrainLaunch.Voice.volcengineKey], id: \.self) { Text($0).font(T.mono) }
                 }
-                .onChange(of: keyAccount) { _, _ in
+                .onChange(of: state.provider, initial: true) { _, _ in
+                    selectedKeyAccount = nil
                     keyDraft = KeychainDraft()
                 }
                 if KeychainStore.has(account: keyAccount) && !keyDraft.replacing {
@@ -230,7 +240,7 @@ struct SettingsView: View {
                     }
                 }
                 if keyDraft.saveFailed { Text("Could not save to Keychain. Try again.").foregroundStyle(.red) }
-                Text("Keys stay in your login Keychain. Freefall hands the selected model's key (and the OpenAI key, for voice) only to the brain it starts on this Mac, as that process's environment: never over the network, never to files or logs. The MiMo key is used only by the app for spoken replies. Saving a model key or changing the model restarts the brain. A brain you start yourself, or a remote one, uses its own environment.")
+                Text("Keys are saved in your login Keychain. Freefall passes model and speech recognition keys to the backend it starts on this Mac. The app uses the MiMo key for spoken replies. A separately started backend uses its own keys.")
                     .font(T.callout).foregroundStyle(P.ink2)
             }
         }
@@ -253,11 +263,11 @@ struct SettingsView: View {
                 }
                 Text(state.sendingText + ".").font(T.callout).foregroundStyle(P.ink2)
                 Text(state.captureMode == .screen
-                     ? "Every window on the display you are using streams to the model while Freefall runs, plus your voice and the text of the app you are using."
+                     ? "The model receives the windows on your display and text from the active app while Freefall runs."
                      : "Only that app's windows are sent; everything else is blacked out, and Freefall reads and acts in that app only.")
                     .font(T.callout).foregroundStyle(P.ink2)
                 if state.companion.memoryEnabled {
-                    Text(state.shownRecipients.isEmpty ? Disclosure.memoryLocal : Disclosure.memorySent)
+                    Text(state.recipients(includeLive: state.live).isEmpty ? Disclosure.memoryLocal : Disclosure.memorySent)
                         .font(T.callout).foregroundStyle(P.ink2)
                 }
                 if appNotes.answer.enabled, !appNotes.answer.apps.isEmpty {
